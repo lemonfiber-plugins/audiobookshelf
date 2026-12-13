@@ -12,7 +12,7 @@ repository by a revision and the digests of its manifest and its tree, and
 lemonfiber compiles that tree in. lemonfiber installs Audiobookshelf with the
 adapter this repository holds, which speaks lemonfiber's `owner.claim` and
 `media.serve` contracts in front of Audiobookshelf: a Rust crate built on the
-core's adapter kit, into the image `ghcr.io/lemonfiber/audiobookshelf-adapter`,
+core's adapter kit, into the image `ghcr.io/lemonfiber-plugins/audiobookshelf`,
 published from every commit on `main` and from each tag the release train cuts.
 It makes Audiobookshelf's root account for the one lemonfiber mints before
 anybody else can, reads what its libraries hold and what is playing, adds an

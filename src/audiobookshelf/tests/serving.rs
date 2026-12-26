@@ -292,7 +292,12 @@ async fn podcasts_it_cannot_read_leave_it_unable_to_say() {
 #[tokio::test]
 async fn nothing_but_books_is_in_a_library_and_nothing_is_asked_for_it() {
     let fake = Fake::silent();
-    for kind in [TitleKind::Tv, TitleKind::Movies, TitleKind::Music] {
+    for kind in [
+        TitleKind::Tv,
+        TitleKind::Movies,
+        TitleKind::Music,
+        TitleKind::Comics,
+    ] {
         assert_eq!(
             audiobookshelf(&fake).has_item(kind, "t").await.ok(),
             Some(false)

@@ -93,7 +93,9 @@ impl Library for Audiobookshelf {
         let podcasts = match kind {
             TitleKind::Audiobooks | TitleKind::Books => false,
             TitleKind::Podcasts => true,
-            TitleKind::Tv | TitleKind::Movies | TitleKind::Music => return Ok(false),
+            TitleKind::Tv | TitleKind::Movies | TitleKind::Music | TitleKind::Comics => {
+                return Ok(false)
+            }
         };
         let needle = term.to_lowercase();
         let asked = form_encoded(&[("q", term)]);

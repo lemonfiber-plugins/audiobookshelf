@@ -8,9 +8,10 @@ use std::collections::HashMap;
 use async_trait::async_trait;
 use lemonfiber_adapter_kit::endpoint::form_encoded;
 use lemonfiber_ports::http::Method;
+use lemonfiber_ports::instant::Instant;
 use lemonfiber_ports::service::{
     Failure, Holds, HowFar, Image, Item, ItemDetail, ItemProgress, Medium, Picture, Playback,
-    Screening, PICTURE_MOST,
+    Played, Reporting, Screening, Streaming, PICTURE_MOST,
 };
 use serde::Deserialize;
 
@@ -20,6 +21,9 @@ const NO_MEMBERS: &str =
     "Audiobookshelf speaks for none of the household's accounts, so nothing is asked for one";
 
 const NO_DEVICES: &str = "Audiobookshelf opens and ends no device's session for lemonfiber";
+
+const NO_REPORTING: &str =
+    "Audiobookshelf's listening sessions and the plays it keeps are not read by this adapter";
 
 const BOOK: &str = "book";
 
@@ -129,6 +133,8 @@ impl Held {
                 backdrop: false,
                 plays: self.media_type == BOOK && self.media.num_tracks > 0,
             },
+            reference: None,
+            episode: None,
         }
     }
 
@@ -296,6 +302,10 @@ impl Screening for Audiobookshelf {
         Err(Self::unsupported(NO_DEVICES))
     }
 
+    async fn approve_code(&self, _member: &str, _code: &str) -> Result<bool, Failure> {
+        Err(Self::unsupported(NO_DEVICES))
+    }
+
     async fn picture(
         &self,
         member: Option<&str>,
@@ -323,5 +333,16 @@ impl Screening for Audiobookshelf {
             return Err(Self::unsupported(NO_MEMBERS));
         }
         self.played().await
+    }
+}
+
+#[async_trait]
+impl Reporting for Audiobookshelf {
+    async fn sessions(&self) -> Result<Vec<Streaming>, Failure> {
+        Err(Self::unsupported(NO_REPORTING))
+    }
+
+    async fn played(&self, _since: Instant, _most: u32) -> Result<Option<Vec<Played>>, Failure> {
+        Err(Self::unsupported(NO_REPORTING))
     }
 }

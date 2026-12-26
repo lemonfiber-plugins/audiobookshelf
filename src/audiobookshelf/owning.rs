@@ -3,7 +3,7 @@
 
 use async_trait::async_trait;
 use lemonfiber_ports::http::Method;
-use lemonfiber_ports::service::{Claim, Failure, Owner, Ownership};
+use lemonfiber_ports::service::{Claim, Failure, Owner, Ownership, Unheld};
 use serde::Deserialize;
 
 use super::{Audiobookshelf, ME};
@@ -72,6 +72,10 @@ impl Ownership for Audiobookshelf {
     }
 
     async fn claimed_by(&self) -> Result<Option<String>, Failure> {
+        Err(Self::unsupported(CLAIMED_ITSELF))
+    }
+
+    async fn opt_out(&self) -> Result<Vec<Unheld>, Failure> {
         Err(Self::unsupported(CLAIMED_ITSELF))
     }
 }

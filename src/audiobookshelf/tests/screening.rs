@@ -54,6 +54,8 @@ fn book() -> Item {
             backdrop: false,
             plays: true,
         },
+        reference: None,
+        episode: None,
     }
 }
 
@@ -64,6 +66,8 @@ fn podcast() -> Item {
         year: None,
         medium: Medium::Other,
         holds: Holds::default(),
+        reference: None,
+        episode: None,
     }
 }
 

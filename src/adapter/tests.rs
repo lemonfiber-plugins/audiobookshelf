@@ -58,7 +58,7 @@ fn kind_of(body: &[u8]) -> Option<serde_json::Value> {
 fn it_speaks_the_claim_and_the_media_server_contracts_and_names_the_release_its_recordings_were_taken_from(
 ) {
     let said = about();
-    assert_eq!(said.speaks, ["owner.claim@1", "media.serve@1"]);
+    assert_eq!(said.speaks, ["owner.claim@1", "media.serve@1.4"]);
     assert_eq!(said.upstream, UPSTREAM);
     assert_eq!(
         said.releases

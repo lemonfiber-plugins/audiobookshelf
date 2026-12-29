@@ -16,13 +16,20 @@ pub const UPSTREAM: &str = "Audiobookshelf";
 
 include!(concat!(env!("OUT_DIR"), "/fronted.rs"));
 
+/// The minor of `media.serve` it answers up to: the one `allow_origins` is declared from.
+pub const SERVE_MINOR: u32 = 4;
+
 /// What this adapter says it is: the contracts it speaks and the release it supports.
 #[must_use]
 pub fn about() -> About {
     About {
         speaks: vec![
             lemonfiber_contract::spoken(owner::claim::CAPABILITY, owner::claim::MAJOR),
-            lemonfiber_contract::spoken(media::serve::CAPABILITY, media::serve::MAJOR),
+            lemonfiber_contract::spoken_at(
+                media::serve::CAPABILITY,
+                media::serve::MAJOR,
+                SERVE_MINOR,
+            ),
         ],
         upstream: UPSTREAM.to_owned(),
         releases: vec![Release {

@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use lemonfiber_adapter_kit::credential::Account;
 use lemonfiber_fixtures::http::{Answer, Fake};
 use lemonfiber_ports::http::Method;
 use lemonfiber_ports::service::{Claim, Failure, Owner, Ownership as _};
@@ -21,6 +22,8 @@ const TOKEN: &str = "the-session-token";
 
 const SIGNED_IN: &str = r#"{"user":{"accessToken":"the-session-token","token":"older"}}"#;
 
+const ROOT: &str = r#"{"id":"u","type":"root"}"#;
+
 const INITIALISED: &str = r#"{"isInit":true,"serverVersion":"2.37.1"}"#;
 
 const UNINITIALISED: &str = r#"{"isInit":false,"serverVersion":"2.37.1"}"#;
@@ -29,8 +32,8 @@ const LIBRARIES: &str = r#"{"libraries":[{"id":"491da074-347b-4680-8239-2a230e4c
 
 struct Missing;
 
-impl lemonfiber_adapter_kit::credential::Holding for Missing {
-    fn key(&self) -> Result<String, String> {
+impl lemonfiber_adapter_kit::credential::AccountHolding for Missing {
+    fn account(&self) -> Result<Account, String> {
         Err("upstream.json could not be read: not found".to_owned())
     }
 }
@@ -39,8 +42,10 @@ fn audiobookshelf(fake: &Arc<Fake>) -> Audiobookshelf {
     Audiobookshelf::new(
         fake.clone(),
         BASE,
-        Arc::new(USERNAME.to_owned()),
-        Arc::new(PASSWORD.to_owned()),
+        Arc::new(Account {
+            username: USERNAME.to_owned(),
+            password: PASSWORD.to_owned(),
+        }),
     )
 }
 
@@ -173,12 +178,7 @@ async fn a_session_with_no_token_is_refused() {
 #[tokio::test]
 async fn a_root_it_does_not_hold_is_refused_before_anything_is_asked() {
     let fake = Fake::silent();
-    let audiobookshelf = Audiobookshelf::new(
-        fake.clone(),
-        BASE,
-        Arc::new(Missing),
-        Arc::new(PASSWORD.to_owned()),
-    );
+    let audiobookshelf = Audiobookshelf::new(fake.clone(), BASE, Arc::new(Missing));
     assert!(refused_saying(
         audiobookshelf.libraries().await,
         "holds no root account"
@@ -226,7 +226,7 @@ async fn nobody_holds_it_while_its_first_run_has_not_made_a_root() {
 async fn it_is_ours_where_the_minted_root_signs_in() {
     let fake = signed_in_and(vec![
         (Method::Get, "/status", Answer::reply(200, INITIALISED)),
-        (Method::Get, "/api/me", Answer::reply(200, r#"{"id":"u"}"#)),
+        (Method::Get, "/api/me", Answer::reply(200, ROOT)),
     ]);
     assert_eq!(audiobookshelf(&fake).owner().await.ok(), Some(Owner::Ours));
     assert_eq!(
@@ -242,7 +242,7 @@ async fn it_is_ours_where_the_minted_root_signs_in() {
 #[tokio::test]
 async fn it_is_theirs_where_the_minted_root_is_refused() {
     for (login, me) in [
-        (Answer::reply(401, "Unauthorized"), Answer::reply(200, "{}")),
+        (Answer::reply(401, "Unauthorized"), Answer::reply(200, ROOT)),
         (
             Answer::reply(200, SIGNED_IN),
             Answer::reply(403, "Forbidden"),
@@ -306,7 +306,7 @@ async fn a_claim_makes_the_minted_root_while_nobody_holds_it() {
 async fn a_claim_changes_nothing_somebody_already_holds() {
     let fake = signed_in_and(vec![
         (Method::Get, "/status", Answer::reply(200, INITIALISED)),
-        (Method::Get, "/api/me", Answer::reply(200, "{}")),
+        (Method::Get, "/api/me", Answer::reply(200, ROOT)),
     ]);
     assert_eq!(
         audiobookshelf(&fake).claim().await.ok(),
@@ -348,5 +348,116 @@ async fn a_claim_refused_while_nobody_holds_it_is_a_refusal() {
     assert!(refused_saying(
         audiobookshelf(&fake).claim().await,
         "HTTP 500"
+    ));
+}
+
+#[tokio::test]
+async fn only_an_account_that_administers_it_is_ours() {
+    for (kind, owner) in [
+        ("root", Owner::Ours),
+        ("admin", Owner::Ours),
+        ("user", Owner::Theirs),
+        ("guest", Owner::Theirs),
+    ] {
+        let fake = signed_in_and(vec![
+            (Method::Get, "/status", Answer::reply(200, INITIALISED)),
+            (
+                Method::Get,
+                "/api/me",
+                Answer::reply(200, format!(r#"{{"id":"u","type":"{kind}"}}"#)),
+            ),
+        ]);
+        assert_eq!(
+            audiobookshelf(&fake).owner().await.ok(),
+            Some(owner),
+            "{kind}"
+        );
+    }
+    let untold = signed_in_and(vec![
+        (Method::Get, "/status", Answer::reply(200, INITIALISED)),
+        (Method::Get, "/api/me", Answer::reply(200, r#"{"id":"u"}"#)),
+    ]);
+    assert!(refused_saying(
+        audiobookshelf(&untold).owner().await,
+        "signed in could not be read"
+    ));
+}
+
+#[tokio::test]
+async fn no_refusal_repeats_the_account_audiobookshelf_said_back() {
+    let echo = format!("no such account {USERNAME} with {PASSWORD}");
+    let signing = Fake::by_route(vec![
+        (Method::Get, "/status", Answer::reply(200, INITIALISED)),
+        (Method::Post, "/login", Answer::reply(400, &echo)),
+    ]);
+    let claiming = Fake::by_route(vec![
+        (Method::Get, "/status", Answer::reply(200, UNINITIALISED)),
+        (Method::Post, "/init", Answer::reply(400, &echo)),
+    ]);
+    for said in [
+        format!("{:?}", audiobookshelf(&signing).owner().await),
+        format!("{:?}", audiobookshelf(&claiming).claim().await),
+    ] {
+        assert!(said.contains("HTTP 400"), "{said}");
+        assert!(!said.contains(USERNAME) && !said.contains(PASSWORD));
+    }
+}
+
+/// Each account as the core hands it over: written into a directory's `upstream.json` and
+/// read back from there. A name with a space and quotes, and an email address, each with a
+/// password holding a space, quotes and letters outside ASCII.
+fn handed_over() -> Vec<(Account, lemonfiber_adapter_kit::credential::UpstreamAccount)> {
+    use lemonfiber_contract::adapter::{UPSTREAM_FILE, UPSTREAM_PASSWORD, UPSTREAM_USERNAME};
+    [r#"Jane "J" Doe"#, "jane.doe@example.org"]
+        .iter()
+        .enumerate()
+        .map(|(at, name)| {
+            let account = Account {
+                username: (*name).to_owned(),
+                password: r#"pä "ss":w/ørd '&=+!"#.to_owned(),
+            };
+            let directory = std::env::temp_dir().join(format!(
+                "audiobookshelf-adapter-{}-{at}",
+                std::process::id()
+            ));
+            assert!(std::fs::create_dir_all(&directory).is_ok());
+            let written = serde_json::json!({
+                UPSTREAM_USERNAME: account.username,
+                UPSTREAM_PASSWORD: account.password,
+            });
+            assert!(std::fs::write(directory.join(UPSTREAM_FILE), written.to_string()).is_ok());
+            let held =
+                lemonfiber_adapter_kit::credential::UpstreamAccount::in_directory(&directory);
+            (account, held)
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn an_account_is_presented_as_it_is_spelled() {
+    for (account, held) in handed_over() {
+        let fake = signed_in_and(vec![(
+            Method::Get,
+            "/api/libraries",
+            Answer::reply(200, r#"{"libraries":[]}"#),
+        )]);
+        let theirs = Audiobookshelf::new(fake.clone(), BASE, Arc::new(held));
+        assert!(theirs.libraries().await.is_ok());
+        assert_eq!(
+            body_of(&fake, "/login"),
+            Some(serde_json::json!({
+                "username": account.username,
+                "password": account.password,
+            }))
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_session_it_cannot_read_is_refused() {
+    let fake = Fake::always(Answer::reply(200, "<html>"));
+    assert!(refused_saying(
+        audiobookshelf(&fake).libraries().await,
+        "opened could not be read"
     ));
 }

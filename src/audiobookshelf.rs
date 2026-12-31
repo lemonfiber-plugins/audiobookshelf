@@ -3,7 +3,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use lemonfiber_adapter_kit::credential::Holding;
+use lemonfiber_adapter_kit::credential::AccountHolding;
 use lemonfiber_adapter_kit::endpoint::Endpoint;
 use lemonfiber_ports::http::{Fetched, Http, Method, Request, Response, JSON};
 use lemonfiber_ports::service::Failure;
@@ -40,13 +40,12 @@ const ABSENT: u16 = 404;
 
 const NO_ROOT: &str = "this adapter holds no root account for Audiobookshelf";
 
-/// A client for one Audiobookshelf, signed in as the root account `username` and
-/// `password` supply, holding the session it opened until Audiobookshelf refuses it.
+/// A client for one Audiobookshelf, signed in as the root account `account`
+/// supplies, holding the session it opened until Audiobookshelf refuses it.
 pub struct Audiobookshelf {
     http: Arc<dyn Http>,
     endpoint: Endpoint,
-    username: Arc<dyn Holding>,
-    password: Arc<dyn Holding>,
+    account: Arc<dyn AccountHolding>,
     session: Mutex<Option<String>>,
 }
 
@@ -83,19 +82,17 @@ struct FolderRead {
 
 impl Audiobookshelf {
     /// The Audiobookshelf reached at `base` over `http`, signed in as the root account
-    /// `username` and `password` supply.
+    /// `account` supplies.
     #[must_use]
     pub fn new(
         http: Arc<dyn Http>,
         base: impl Into<String>,
-        username: Arc<dyn Holding>,
-        password: Arc<dyn Holding>,
+        account: Arc<dyn AccountHolding>,
     ) -> Self {
         Self {
             endpoint: Endpoint::new(Arc::clone(&http), base, SERVICE),
             http,
-            username,
-            password,
+            account,
             session: Mutex::new(None),
         }
     }
@@ -109,14 +106,13 @@ impl Audiobookshelf {
     }
 
     fn root(&self) -> Result<serde_json::Value, Failure> {
-        let held = |holding: &Arc<dyn Holding>| {
-            holding
-                .key()
-                .map_err(|why| self.endpoint.refused(&format!("{NO_ROOT}: {why}")))
-        };
+        let account = self
+            .account
+            .account()
+            .map_err(|why| self.endpoint.refused(&format!("{NO_ROOT}: {why}")))?;
         Ok(serde_json::json!({
-            "username": held(&self.username)?,
-            "password": held(&self.password)?,
+            "username": account.username,
+            "password": account.password,
         }))
     }
 
@@ -144,12 +140,25 @@ impl Audiobookshelf {
         }
     }
 
+    /// What `response` amounts to, by its status alone: it answers a request that carried
+    /// the account, which what it says may repeat.
+    fn unsaid(&self, response: &Response) -> Failure {
+        self.endpoint.refusal(&Response {
+            status: response.status,
+            headers: Vec::new(),
+            body: String::new(),
+        })
+    }
+
     async fn opened(&self) -> Result<String, Failure> {
         let mut asking = self.request(Method::Post, LOGIN, Some(self.root()?.to_string()), None);
         asking
             .headers
             .push((RETURN_TOKENS.to_owned(), "true".to_owned()));
         let response = self.endpoint.send(&asking).await?;
+        if !response.is_success() {
+            return Err(self.unsaid(&response));
+        }
         let login: Login = self.endpoint.decode(
             &response,
             "the session Audiobookshelf opened could not be read",

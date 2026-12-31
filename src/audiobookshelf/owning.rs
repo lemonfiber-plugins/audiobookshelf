@@ -12,6 +12,9 @@ const STATUS: &str = "/status";
 
 const INIT: &str = "/init";
 
+/// The kinds of account that administer Audiobookshelf.
+const ADMINISTRATORS: [&str; 2] = ["root", "admin"];
+
 const CLAIMED_ITSELF: &str =
     "Audiobookshelf is claimed with the root account lemonfiber minted for this plugin, which no outside service holds";
 
@@ -19,6 +22,13 @@ const CLAIMED_ITSELF: &str =
 #[serde(rename_all = "camelCase")]
 struct Status {
     is_init: bool,
+}
+
+/// The account a session is held by, as Audiobookshelf describes it.
+#[derive(Deserialize)]
+struct Account {
+    #[serde(rename = "type")]
+    kind: String,
 }
 
 impl Audiobookshelf {
@@ -41,13 +51,12 @@ impl Ownership for Audiobookshelf {
         if !self.initialised().await? {
             return Ok(Owner::Open);
         }
-        let answered = self
-            .as_root(Method::Get, ME, None)
-            .await
-            .and_then(|response| self.endpoint.expect_success(&response));
-        match answered {
-            Ok(()) => Ok(Owner::Ours),
-            Err(Failure::Unauthorised { .. }) => Ok(Owner::Theirs),
+        let account = self
+            .read::<Account>(ME, "the account Audiobookshelf signed in could not be read")
+            .await;
+        match account {
+            Ok(account) if ADMINISTRATORS.contains(&account.kind.as_str()) => Ok(Owner::Ours),
+            Ok(_) | Err(Failure::Unauthorised { .. }) => Ok(Owner::Theirs),
             Err(failure) => Err(failure),
         }
     }
@@ -66,7 +75,7 @@ impl Ownership for Audiobookshelf {
             return Ok(Claim::Held(Owner::Ours));
         }
         match self.owner().await? {
-            Owner::Open => Err(self.endpoint.refusal(&response)),
+            Owner::Open => Err(self.unsaid(&response)),
             held => Ok(Claim::Held(held)),
         }
     }

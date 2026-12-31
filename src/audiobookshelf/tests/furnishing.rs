@@ -4,7 +4,7 @@ use lemonfiber_fixtures::http::{Answer, Fake};
 use lemonfiber_ports::http::Method;
 use lemonfiber_ports::service::{Failure, FiledAt, Furnished, Furnishing as _};
 
-use super::{asked, audiobookshelf, refused_saying, SIGNED_IN};
+use super::{asked, audiobookshelf, body_of, refused_saying, SIGNED_IN};
 
 const AUDIOBOOKS: &str = "/data/media/audiobooks";
 
@@ -17,6 +17,10 @@ const EXISTS: &str = r#"{"posix":true,"directories":[]}"#;
 const ASKED_AUDIOBOOKS: &str = "/api/filesystem?path=%2Fdata%2Fmedia%2Faudiobooks";
 
 const ASKED_PODCASTS: &str = "/api/filesystem?path=%2Fdata%2Fmedia%2Fpodcasts";
+
+const ADDED: &str = "/api/libraries/491da074-347b-4680-8239-2a230e4cdd9e";
+
+const SCANNED: &str = "/api/libraries/491da074-347b-4680-8239-2a230e4cdd9e/scan";
 
 fn filed(asked: &[(&str, &str)]) -> Vec<FiledAt> {
     asked
@@ -55,10 +59,18 @@ fn holding(name: &str, folder: &str) -> String {
 }
 
 fn audiobookshelf_answering(mut routes: Vec<(Method, &'static str, Vec<Answer>)>) -> Arc<Fake> {
+    if !routes.iter().any(|(_, fragment, _)| *fragment == "/scan") {
+        routes.insert(0, (Method::Post, "/scan", vec![Answer::reply(200, "OK")]));
+    }
     routes.insert(
         0,
         (Method::Post, "/login", vec![Answer::reply(200, SIGNED_IN)]),
     );
+    routes.push((
+        Method::Patch,
+        "/api/libraries/",
+        vec![Answer::reply(200, "{}")],
+    ));
     Fake::by_route_in_turn(routes)
 }
 
@@ -116,8 +128,12 @@ async fn a_library_is_added_for_each_media_type_it_takes_whose_folder_exists() {
             (Method::Get, "/api/libraries".to_owned()),
             (Method::Get, ASKED_AUDIOBOOKS.to_owned()),
             (Method::Post, "/api/libraries".to_owned()),
+            (Method::Patch, ADDED.to_owned()),
+            (Method::Post, SCANNED.to_owned()),
             (Method::Get, ASKED_PODCASTS.to_owned()),
             (Method::Post, "/api/libraries".to_owned()),
+            (Method::Patch, ADDED.to_owned()),
+            (Method::Post, SCANNED.to_owned()),
         ]
     );
     assert_eq!(
@@ -128,14 +144,110 @@ async fn a_library_is_added_for_each_media_type_it_takes_whose_folder_exists() {
                 "folders": [{ "fullPath": AUDIOBOOKS }],
                 "mediaType": "book",
                 "provider": "google",
+                "settings": {
+                    "disableWatcher": false,
+                    "autoScanCronExpression": "0 0,12 * * *",
+                },
             }),
             serde_json::json!({
                 "name": "Podcasts",
                 "folders": [{ "fullPath": PODCASTS }],
                 "mediaType": "podcast",
                 "provider": "itunes",
+                "settings": {
+                    "disableWatcher": false,
+                    "autoScanCronExpression": "0 0,12 * * *",
+                },
             }),
         ]
+    );
+}
+
+fn adding_audiobooks(made: String, more: Vec<(Method, &'static str, Vec<Answer>)>) -> Arc<Fake> {
+    let mut routes = more;
+    routes.extend([
+        (
+            Method::Get,
+            "/api/libraries",
+            vec![Answer::reply(200, NONE_HELD)],
+        ),
+        (
+            Method::Get,
+            "/api/filesystem",
+            vec![Answer::reply(200, EXISTS)],
+        ),
+        (
+            Method::Post,
+            "/api/libraries",
+            vec![Answer::reply(200, made)],
+        ),
+    ]);
+    audiobookshelf_answering(routes)
+}
+
+#[tokio::test]
+async fn a_library_it_adds_is_made_watched_and_looked_over_at_once_and_every_twelve_hours() {
+    let fake = adding_audiobooks(made("Audiobooks", AUDIOBOOKS), Vec::new());
+    assert!(audiobookshelf(&fake)
+        .furnish(&filed(&[("audiobooks", AUDIOBOOKS)]))
+        .await
+        .is_ok());
+    let settings: Vec<serde_json::Value> = libraries_added(&fake)
+        .into_iter()
+        .map(|added| added["settings"].clone())
+        .collect();
+    assert_eq!(
+        settings,
+        [serde_json::json!({
+            "disableWatcher": false,
+            "autoScanCronExpression": "0 0,12 * * *",
+        })]
+    );
+    assert_eq!(
+        body_of(&fake, ADDED),
+        Some(serde_json::json!({ "settings": { "autoScanCronExpression": "0 */12 * * *" } }))
+    );
+    assert_eq!(
+        sent(&fake).last(),
+        Some(&(Method::Post, SCANNED.to_owned()))
+    );
+}
+
+#[tokio::test]
+async fn a_library_it_added_that_takes_no_schedule_or_is_not_looked_over_is_a_failure() {
+    for refusing in [
+        (
+            Method::Patch,
+            "/api/libraries/",
+            vec![Answer::reply(500, "")],
+        ),
+        (Method::Post, "/scan", vec![Answer::reply(500, "")]),
+    ] {
+        let fake = adding_audiobooks(made("Audiobooks", AUDIOBOOKS), vec![refusing]);
+        assert!(refused_saying(
+            audiobookshelf(&fake)
+                .furnish(&filed(&[("audiobooks", AUDIOBOOKS)]))
+                .await,
+            "HTTP 500"
+        ));
+    }
+}
+
+#[tokio::test]
+async fn a_library_made_without_an_identifier_is_asked_nothing_more() {
+    let fake = adding_audiobooks(
+        serde_json::json!({ "id": "../users", "name": "Audiobooks" }).to_string(),
+        Vec::new(),
+    );
+    assert!(refused_saying(
+        audiobookshelf(&fake)
+            .furnish(&filed(&[("audiobooks", AUDIOBOOKS)]))
+            .await,
+        "no identifier"
+    ));
+    assert_eq!(
+        sent(&fake).last(),
+        Some(&(Method::Post, "/api/libraries".to_owned()))
     );
 }
 
@@ -349,6 +461,8 @@ async fn a_library_reading_another_folder_is_kept_as_it_is_and_one_added_beside_
             (Method::Get, "/api/libraries".to_owned()),
             (Method::Get, ASKED_AUDIOBOOKS.to_owned()),
             (Method::Post, "/api/libraries".to_owned()),
+            (Method::Patch, ADDED.to_owned()),
+            (Method::Post, SCANNED.to_owned()),
         ]
     );
 }

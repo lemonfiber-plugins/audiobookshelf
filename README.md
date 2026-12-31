@@ -17,8 +17,10 @@ published from every commit on `main` and from each tag the release train cuts.
 It makes Audiobookshelf's root account for the one lemonfiber mints before
 anybody else can, reads what its libraries hold and what is playing, adds an
 Audiobooks and a Podcasts library for the folders the stack files them in where
-no library reads them, scans its libraries again, mints and revokes its API keys and sets the origins a browser
-may read it from. lemonfiber reaches Audiobookshelf through this adapter alone.
+no library reads them, scans its libraries again, mints and revokes its API keys and
+sets the origins a browser may read it from. A library it adds is watched for changes
+and looked over at once and every twelve hours, at midnight and at noon; one it did not
+add keeps the settings it has. lemonfiber reaches Audiobookshelf through this adapter alone.
 lemonfiber mints the root account's name and password and writes them into the
 adapter's `upstream.json`, and the adapter's claim makes Audiobookshelf's first
 run make that root.
@@ -35,6 +37,7 @@ run make that root.
 | `Dockerfile` | The adapter's image |
 | `targets.toml` | The lemonfiber its checks run against, and the core the adapter is built on |
 | `proofs.json` | What those checks said, committed |
+| `status.toml` | Which requirements this repository meets, and what shows it |
 
 ## Checks
 

@@ -19,8 +19,10 @@ anybody else can, reads what its libraries hold and what is playing, adds an
 Audiobooks and a Podcasts library for the folders the stack files them in where
 no library reads them, scans its libraries again, mints and revokes its API keys and
 sets the origins a browser may read it from. A library it adds is watched for changes
-and looked over at once and every twelve hours, at midnight and at noon; one it did not
-add keeps the settings it has. lemonfiber reaches Audiobookshelf through this adapter alone.
+and looked over at once and every twelve hours, at midnight and at noon. On a network
+share that passes on no changes it is that look which finds something new, so it can take
+up to twelve hours to show. A library it did not add keeps the settings it has. lemonfiber
+reaches Audiobookshelf through this adapter alone.
 lemonfiber mints the root account's name and password and writes them into the
 adapter's `upstream.json`, and the adapter's claim makes Audiobookshelf's first
 run make that root.

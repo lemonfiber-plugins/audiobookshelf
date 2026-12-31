@@ -1,17 +1,24 @@
 //! A library for each media type the stack files that Audiobookshelf takes, added where
-//! its folder exists and no library reads it, and none Audiobookshelf already holds
-//! renamed, re-pointed or removed.
+//! its folder exists and no library reads it, watched for changes and looked over every
+//! twelve hours, and none Audiobookshelf already holds renamed, re-pointed or removed.
 
 use async_trait::async_trait;
 use lemonfiber_adapter_kit::endpoint::form_encoded;
 use lemonfiber_ports::http::Method;
 use lemonfiber_ports::service::{Failure, FiledAt, Furnished, Furnishing};
 
-use super::{Audiobookshelf, Libraries, LibraryHeld, LIBRARIES};
+use super::{an_id, Audiobookshelf, Libraries, LibraryHeld, LIBRARIES};
 
 const FILESYSTEM: &str = "/api/filesystem";
 
 const NOT_A_FOLDER: u16 = 400;
+
+/// Every twelve hours, as Audiobookshelf's own screens write it.
+const EVERY_TWELVE_HOURS: &str = "0 */12 * * *";
+
+/// The same hours, spelled as a library is made with: Audiobookshelf keeps a schedule given
+/// at the making for its next start, and takes one up at once only where it is changed.
+const FROM_THE_NEXT_START: &str = "0 0,12 * * *";
 
 /// How Audiobookshelf makes a library of one of the stack's media types: its title, the
 /// media type Audiobookshelf names it by and the metadata provider it matches items with.
@@ -66,6 +73,10 @@ impl Audiobookshelf {
             "folders": [{ "fullPath": folder }],
             "mediaType": kind.library_type,
             "provider": kind.provider,
+            "settings": {
+                "disableWatcher": false,
+                "autoScanCronExpression": FROM_THE_NEXT_START,
+            },
         })
         .to_string();
         let response = self.as_root(Method::Post, LIBRARIES, Some(asked)).await?;
@@ -78,6 +89,22 @@ impl Audiobookshelf {
                 "the library Audiobookshelf made could not be read",
             )
             .map(Some)
+    }
+
+    /// Have Audiobookshelf look over `library`, which this adapter just added, now and every
+    /// twelve hours from here on.
+    async fn looked_over(&self, library: &LibraryHeld) -> Result<(), Failure> {
+        if !an_id(&library.id) {
+            return Err(self
+                .endpoint
+                .refused("Audiobookshelf made a library with no identifier of its own"));
+        }
+        let path = format!("{LIBRARIES}/{}", library.id);
+        let schedule =
+            serde_json::json!({ "settings": { "autoScanCronExpression": EVERY_TWELVE_HOURS } });
+        self.done(Method::Patch, &path, Some(schedule.to_string()))
+            .await?;
+        self.done(Method::Post, &format!("{path}/scan"), None).await
     }
 
     /// Whether a library of `held` now reads `one`, adding one where its folder exists and
@@ -104,6 +131,7 @@ impl Audiobookshelf {
         let Some(added) = self.added(kind, &one.folder).await? else {
             return Ok(false);
         };
+        self.looked_over(&added).await?;
         let reads = added.reads(&one.folder);
         held.libraries.push(added);
         Ok(reads)

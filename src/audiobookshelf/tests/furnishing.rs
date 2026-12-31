@@ -194,7 +194,7 @@ async fn a_library_it_adds_is_made_watched_and_looked_over_at_once_and_every_twe
         .is_ok());
     let settings: Vec<serde_json::Value> = libraries_added(&fake)
         .into_iter()
-        .map(|added| added["settings"].clone())
+        .filter_map(|added| added.get("settings").cloned())
         .collect();
     assert_eq!(
         settings,

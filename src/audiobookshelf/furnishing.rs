@@ -97,7 +97,7 @@ impl Audiobookshelf {
         if !an_id(&library.id) {
             return Err(self
                 .endpoint
-                .refused("Audiobookshelf made a library with no identifier of its own"));
+                .refused_itself("Audiobookshelf made a library with no identifier of its own"));
         }
         let path = format!("{LIBRARIES}/{}", library.id);
         let schedule =

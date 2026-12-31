@@ -5,9 +5,7 @@ use lemonfiber_ports::http::Method;
 use lemonfiber_ports::service::{AppKeys as _, Dated, Failure};
 use lemonfiber_ports::Instant;
 
-use super::{
-    asked, audiobookshelf, body_of, refused_saying, signed_in_and, unsupported, SIGNED_IN,
-};
+use super::{asked, audiobookshelf, body_of, refused_saying, signed_in_and, SIGNED_IN};
 
 const APP: &str = "lemonfiber-conformance";
 
@@ -28,20 +26,6 @@ fn minted_as(claims: &serde_json::Value) -> String {
 
 fn a_minted_key() -> String {
     minted_as(&serde_json::json!({ "keyId": KEY_ID, "name": APP, "type": "api", "iat": 1 }))
-}
-
-#[tokio::test]
-async fn the_keys_filed_under_a_name_are_unsupported_since_each_is_shown_once() {
-    let fake = Fake::silent();
-    assert!(unsupported(audiobookshelf(&fake).filed_as(APP).await));
-    assert!(fake.requests().is_empty());
-}
-
-#[tokio::test]
-async fn what_is_held_under_a_name_and_was_not_made_here_is_unsupported() {
-    let fake = Fake::silent();
-    assert!(unsupported(audiobookshelf(&fake).astray(APP).await));
-    assert!(fake.requests().is_empty());
 }
 
 #[tokio::test]

@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use lemonfiber_adapter_kit::credential::Account;
 use lemonfiber_fixtures::http::{Answer, Fake};
@@ -35,6 +35,24 @@ struct Missing;
 impl lemonfiber_adapter_kit::credential::AccountHolding for Missing {
     fn account(&self) -> Result<Account, String> {
         Err("upstream.json could not be read: not found".to_owned())
+    }
+}
+
+/// The minted root, with whichever password was handed over last.
+struct HandedOver(Mutex<&'static str>);
+
+impl HandedOver {
+    fn password(&self) -> MutexGuard<'_, &'static str> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl lemonfiber_adapter_kit::credential::AccountHolding for HandedOver {
+    fn account(&self) -> Result<Account, String> {
+        Ok(Account {
+            username: USERNAME.to_owned(),
+            password: (*self.password()).to_owned(),
+        })
     }
 }
 
@@ -167,6 +185,111 @@ async fn a_session_audiobookshelf_refuses_is_opened_again_once() {
 }
 
 #[tokio::test]
+async fn a_session_answers_for_no_account_but_the_one_it_was_opened_for() {
+    let fake = Fake::by_route_in_turn(vec![
+        (
+            Method::Post,
+            "/login",
+            vec![
+                Answer::reply(200, SIGNED_IN),
+                Answer::reply(401, "Unauthorized"),
+            ],
+        ),
+        (
+            Method::Get,
+            "/api/libraries",
+            vec![Answer::reply(200, r#"{"libraries":[]}"#)],
+        ),
+        (
+            Method::Get,
+            "/status",
+            vec![Answer::reply(200, INITIALISED)],
+        ),
+    ]);
+    let held = Arc::new(HandedOver(Mutex::new(PASSWORD)));
+    let audiobookshelf = Audiobookshelf::new(fake.clone(), BASE, held.clone());
+    assert!(audiobookshelf.libraries().await.is_ok());
+    *held.password() = "a-wrong-password";
+    assert!(matches!(
+        audiobookshelf.libraries().await,
+        Err(Failure::Unauthorised { .. })
+    ));
+    assert_eq!(audiobookshelf.owner().await.ok(), Some(Owner::Theirs));
+}
+
+#[tokio::test]
+async fn it_is_theirs_once_its_password_was_changed_whatever_the_session_held_still_opens() {
+    let fake = Fake::by_route_in_turn(vec![
+        (
+            Method::Get,
+            "/status",
+            vec![Answer::reply(200, INITIALISED)],
+        ),
+        (
+            Method::Post,
+            "/login",
+            vec![
+                Answer::reply(200, SIGNED_IN),
+                Answer::reply(401, "Unauthorized"),
+            ],
+        ),
+        (Method::Get, "/api/me", vec![Answer::reply(200, ROOT)]),
+    ]);
+    let audiobookshelf = audiobookshelf(&fake);
+    assert_eq!(audiobookshelf.owner().await.ok(), Some(Owner::Ours));
+    assert_eq!(audiobookshelf.owner().await.ok(), Some(Owner::Theirs));
+}
+
+#[tokio::test]
+async fn an_account_audiobookshelf_refused_is_presented_again_only_once_it_was_away() {
+    let fake = Fake::by_route_in_turn(vec![
+        (
+            Method::Post,
+            "/login",
+            vec![
+                Answer::reply(401, "Unauthorized"),
+                Answer::reply(200, SIGNED_IN),
+            ],
+        ),
+        (
+            Method::Get,
+            "/healthcheck",
+            vec![Answer::unreached("starting again")],
+        ),
+        (
+            Method::Get,
+            "/api/libraries",
+            vec![Answer::reply(200, r#"{"libraries":[]}"#)],
+        ),
+    ]);
+    let audiobookshelf = audiobookshelf(&fake);
+    assert!(matches!(
+        audiobookshelf.libraries().await,
+        Err(Failure::Unauthorised { .. })
+    ));
+    assert!(matches!(
+        audiobookshelf.libraries().await,
+        Err(Failure::Remembered { .. })
+    ));
+    assert_eq!(asked(&fake), [(Method::Post, "/login".to_owned())]);
+    assert!(!audiobookshelf.answers().await);
+    assert!(audiobookshelf.libraries().await.is_ok());
+}
+
+#[tokio::test]
+async fn an_audiobookshelf_that_lets_nobody_sign_in_for_now_is_unavailable_and_left_alone() {
+    let fake = Fake::by_route(vec![(Method::Post, "/login", Answer::reply(429, ""))]);
+    let audiobookshelf = audiobookshelf(&fake);
+    for _ in 0..2 {
+        assert!(matches!(
+            audiobookshelf.libraries().await,
+            Err(Failure::Unavailable { .. })
+        ));
+    }
+    assert_eq!(asked(&fake), [(Method::Post, "/login".to_owned())]);
+}
+
+#[tokio::test]
 async fn a_session_with_no_token_is_refused() {
     let fake = Fake::always(Answer::reply(200, r#"{"user":{"accessToken":""}}"#));
     assert!(refused_saying(
@@ -181,7 +304,7 @@ async fn a_root_it_does_not_hold_is_refused_before_anything_is_asked() {
     let audiobookshelf = Audiobookshelf::new(fake.clone(), BASE, Arc::new(Missing));
     assert!(refused_saying(
         audiobookshelf.libraries().await,
-        "holds no root account"
+        "the root account lemonfiber keeps for Audiobookshelf in upstream.json"
     ));
     assert!(fake.requests().is_empty());
 }

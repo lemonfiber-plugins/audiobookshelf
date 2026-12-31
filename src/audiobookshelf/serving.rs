@@ -13,25 +13,11 @@ use serde::Deserialize;
 
 use super::{an_id, Audiobookshelf, ITEMS, LIBRARIES};
 
-const NO_KINDS: &str = "Audiobookshelf holds neither films nor series";
-
-const NO_PROXIES: &str = "Audiobookshelf holds no list of addresses trusted to name the client";
-
-const NO_RESTART: &str = "Audiobookshelf cannot be asked to start again";
-
-const NO_GUARD: &str = "Audiobookshelf serves no member through a guard of lemonfiber's";
-
-const NO_TLS: &str = "Audiobookshelf serves no internal TLS port";
-
 const AUTHORIZE: &str = "/api/authorize";
 
 const SETTINGS: &str = "/api/settings";
 
 const WILDCARD: char = '*';
-
-const NO_EVENTS: &str = "Audiobookshelf tells nobody what it adds or what goes wrong";
-
-const NO_LIVE_TV: &str = "Audiobookshelf has no live TV";
 
 #[derive(Deserialize)]
 struct Found {
@@ -127,14 +113,14 @@ impl Library for Audiobookshelf {
 #[async_trait]
 impl Upkeep for Audiobookshelf {
     async fn series_held(&self, _most: u32) -> Result<Vec<SeriesHeld>, Failure> {
-        Err(Self::unsupported(NO_KINDS))
+        Err(Failure::withheld())
     }
 
     async fn refresh(&self, id: &str) -> Result<(), Failure> {
         if !an_id(id) {
             return Err(self
                 .endpoint
-                .refused("that names nothing Audiobookshelf holds"));
+                .refused_itself("that names nothing Audiobookshelf holds"));
         }
         self.done(Method::Post, &format!("{ITEMS}/{id}/scan"), None)
             .await
@@ -144,11 +130,11 @@ impl Upkeep for Audiobookshelf {
 #[async_trait]
 impl Fronted for Audiobookshelf {
     async fn known_proxies(&self) -> Result<Vec<String>, Failure> {
-        Err(Self::unsupported(NO_PROXIES))
+        Err(Failure::withheld())
     }
 
     async fn trust_only(&self, _address: &str) -> Result<(), Failure> {
-        Err(Self::unsupported(NO_PROXIES))
+        Err(Failure::withheld())
     }
 
     async fn allowed_origins(&self) -> Result<Vec<String>, Failure> {
@@ -165,7 +151,7 @@ impl Fronted for Audiobookshelf {
     }
 
     async fn restart(&self) -> Result<(), Failure> {
-        Err(Self::unsupported(NO_RESTART))
+        Err(Failure::withheld())
     }
 }
 
@@ -178,7 +164,7 @@ impl Audiobookshelf {
         {
             return Err(self
                 .endpoint
-                .refused("each origin allowed names one origin, never a wildcard"));
+                .refused_itself("each origin allowed names one origin, never a wildcard"));
         }
         let written = serde_json::json!({ "allowedOrigins": origins }).to_string();
         let response = self.as_root(Method::Patch, SETTINGS, Some(written)).await?;
@@ -191,7 +177,7 @@ impl Audiobookshelf {
         } else {
             Err(self
                 .endpoint
-                .refused("Audiobookshelf read back other origins than those written"))
+                .refused_itself("Audiobookshelf read back other origins than those written"))
         }
     }
 }
@@ -212,39 +198,39 @@ impl Recounting for Audiobookshelf {
         _key: Option<&str>,
         _every: Option<u32>,
     ) -> Result<Option<Heard>, Failure> {
-        Err(Self::unsupported(NO_EVENTS))
+        Err(Failure::withheld())
     }
 }
 
 #[async_trait]
 impl Tuning for Audiobookshelf {
     async fn channels(&self, _member: &str) -> Result<Vec<Channel>, Failure> {
-        Err(Self::unsupported(NO_LIVE_TV))
+        Err(Failure::withheld())
     }
 
     async fn guide(&self, _member: &str, _hours: u32) -> Result<Vec<Listing>, Failure> {
-        Err(Self::unsupported(NO_LIVE_TV))
+        Err(Failure::withheld())
     }
 
     async fn tune(&self, _member: &str, _channel: &str) -> Result<Option<Tuned>, Failure> {
-        Err(Self::unsupported(NO_LIVE_TV))
+        Err(Failure::withheld())
     }
 
     async fn untune(&self, _closes_by: &str) -> Result<(), Failure> {
-        Err(Self::unsupported(NO_LIVE_TV))
+        Err(Failure::withheld())
     }
 }
 
 #[async_trait]
 impl Declaring for Audiobookshelf {
     async fn declared(&self) -> Result<Declared, Failure> {
-        Err(Self::unsupported(NO_GUARD))
+        Err(Failure::withheld())
     }
 }
 
 #[async_trait]
 impl Encrypting for Audiobookshelf {
     async fn serve_tls(&self, _path: &str, _pin: &str) -> Result<Applied, Failure> {
-        Err(Self::unsupported(NO_TLS))
+        Err(Failure::withheld())
     }
 }

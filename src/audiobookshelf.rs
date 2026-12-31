@@ -1,19 +1,24 @@
 //! Audiobookshelf, the audiobook server, asked through its own API as the root account
 //! lemonfiber minted for this adapter.
 
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+use std::time::Duration;
 
-use lemonfiber_adapter_kit::credential::AccountHolding;
+use lemonfiber_adapter_kit::credential::{Account, AccountHolding};
 use lemonfiber_adapter_kit::endpoint::Endpoint;
+use lemonfiber_adapter_kit::guarding::own;
+use lemonfiber_adapter_kit::presented;
+use lemonfiber_adapter_kit::signing::{CountedBy, Held, Judged, Limits, Session, Signing};
 use lemonfiber_ports::http::{Fetched, Http, Method, Request, Response, JSON};
 use lemonfiber_ports::service::Failure;
 use serde::Deserialize;
 
 mod furnishing;
 mod keys;
-mod owning;
+pub(crate) mod owning;
 mod screening;
 mod serving;
+pub(crate) mod withholding;
 
 /// What every failure is blamed on.
 pub const SERVICE: &str = "audiobookshelf";
@@ -38,7 +43,23 @@ const SESSION_REFUSED: u16 = 401;
 
 const ABSENT: u16 = 404;
 
-const NO_ROOT: &str = "this adapter holds no root account for Audiobookshelf";
+const TOO_OFTEN: u16 = 429;
+
+const NO_ROOT: &str =
+    "this adapter could not read the root account lemonfiber keeps for Audiobookshelf in upstream.json";
+
+/// How often Audiobookshelf is signed in to wrongly at most. It counts the wrong sign-ins of
+/// everybody together, whatever the account, and at forty in ten minutes nobody signs in with a
+/// password until those are over: most of them are left to the household.
+const LIMITS: Limits = Limits {
+    shuts_out_at: 10,
+    counted_by: CountedBy::WhoeverAsks,
+    counts_for: Some(Duration::from_secs(10 * 60)),
+    forgets_once_taken: false,
+    at_once: 3,
+    shut_for: Duration::from_secs(10 * 60),
+    rates: &[],
+};
 
 /// A client for one Audiobookshelf, signed in as the root account `account`
 /// supplies, holding the session it opened until Audiobookshelf refuses it.
@@ -46,17 +67,18 @@ pub struct Audiobookshelf {
     http: Arc<dyn Http>,
     endpoint: Endpoint,
     account: Arc<dyn AccountHolding>,
-    session: Mutex<Option<String>>,
+    signing: Signing,
+    session: Session<String>,
 }
 
 #[derive(Deserialize)]
 struct Login {
-    user: Account,
+    user: SignedIn,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct Account {
+struct SignedIn {
     access_token: String,
 }
 
@@ -93,27 +115,28 @@ impl Audiobookshelf {
             endpoint: Endpoint::new(Arc::clone(&http), base, SERVICE),
             http,
             account,
-            session: Mutex::new(None),
+            signing: Signing::new(LIMITS),
+            session: Session::default(),
         }
     }
 
-    /// Whether Audiobookshelf says it is healthy, which it says to anybody.
+    /// Whether Audiobookshelf says it is healthy, which it says to anybody. Where it does not answer,
+    /// it may have been started again since, and an account it refused is presented to it once more.
     pub async fn answers(&self) -> bool {
-        self.endpoint
+        let answer = self
+            .endpoint
             .send(&self.request(Method::Get, HEALTH, None, None))
-            .await
-            .is_ok_and(|response| response.is_success())
+            .await;
+        if answer.is_err() {
+            self.signing.away();
+        }
+        answer.is_ok_and(|response| response.is_success())
     }
 
-    fn root(&self) -> Result<serde_json::Value, Failure> {
-        let account = self
-            .account
+    fn root(&self) -> Result<Account, Failure> {
+        self.account
             .account()
-            .map_err(|why| self.endpoint.refused(&format!("{NO_ROOT}: {why}")))?;
-        Ok(serde_json::json!({
-            "username": account.username,
-            "password": account.password,
-        }))
+            .map_err(|_| self.endpoint.refused_itself(NO_ROOT))
     }
 
     fn request(
@@ -140,46 +163,44 @@ impl Audiobookshelf {
         }
     }
 
-    /// What `response` amounts to, by its status alone: it answers a request that carried
-    /// the account, which what it says may repeat.
-    fn unsaid(&self, response: &Response) -> Failure {
-        self.endpoint.refusal(&Response {
-            status: response.status,
-            headers: Vec::new(),
-            body: String::new(),
-        })
-    }
-
-    async fn opened(&self) -> Result<String, Failure> {
-        let mut asking = self.request(Method::Post, LOGIN, Some(self.root()?.to_string()), None);
+    /// The token of the session `account` opens.
+    async fn login(&self, account: &Account) -> Result<String, Failure> {
+        let mut asking = self.request(
+            Method::Post,
+            LOGIN,
+            Some(spelled(account).to_string()),
+            None,
+        );
         asking
             .headers
             .push((RETURN_TOKENS.to_owned(), "true".to_owned()));
-        let response = self.endpoint.send(&asking).await?;
-        if !response.is_success() {
-            return Err(self.unsaid(&response));
+        let answer = self
+            .signing
+            .presenting(&presenting(account), self.endpoint.hand(&asking), judged)
+            .await
+            .map_err(|held| self.endpoint.held(held))?;
+        if judged(&answer) == Judged::Shut {
+            return Err(self.endpoint.held(Held::Shut));
         }
         let login: Login = self.endpoint.decode(
-            &response,
+            &answer?,
             "the session Audiobookshelf opened could not be read",
         )?;
         if login.user.access_token.is_empty() {
             return Err(self
                 .endpoint
-                .refused("Audiobookshelf opened a session with no token"));
-        }
-        if let Ok(mut held) = self.session.lock() {
-            held.replace(login.user.access_token.clone());
+                .refused_itself("Audiobookshelf opened a session with no token"));
         }
         Ok(login.user.access_token)
     }
 
-    async fn session(&self) -> Result<String, Failure> {
-        let held = self.session.lock().ok().and_then(|held| held.clone());
-        match held {
-            Some(token) => Ok(token),
-            None => self.opened().await,
-        }
+    /// The session held for the root account held now, or a new one where that is `stale` or there
+    /// is none.
+    async fn session(&self, stale: Option<&String>) -> Result<String, Failure> {
+        let account = self.root()?;
+        self.session
+            .open(&presenting(&account), stale, self.login(&account))
+            .await
     }
 
     async fn as_root(
@@ -188,7 +209,7 @@ impl Audiobookshelf {
         path: &str,
         body: Option<String>,
     ) -> Result<Response, Failure> {
-        let token = self.session().await?;
+        let token = self.session(None).await?;
         let response = self
             .endpoint
             .send(&self.request(method, path, body.clone(), Some(&token)))
@@ -196,23 +217,24 @@ impl Audiobookshelf {
         if response.status != SESSION_REFUSED {
             return Ok(response);
         }
-        let token = self.opened().await?;
+        let token = self.session(Some(&token)).await?;
         self.endpoint
             .send(&self.request(method, path, body, Some(&token)))
             .await
     }
 
     async fn fetched_as_root(&self, path: &str, most: usize) -> Result<Fetched, Failure> {
-        let token = self.session().await?;
+        let token = self.session(None).await?;
         let fetched = self.fetched(path, &token, most).await?;
         if fetched.status != SESSION_REFUSED {
             return Ok(fetched);
         }
-        let token = self.opened().await?;
+        let token = self.session(Some(&token)).await?;
         self.fetched(path, &token, most).await
     }
 
     async fn fetched(&self, path: &str, token: &str, most: usize) -> Result<Fetched, Failure> {
+        presented(token);
         self.http
             .fetch(&self.request(Method::Get, path, None, Some(token)), most)
             .await
@@ -254,11 +276,32 @@ impl Audiobookshelf {
             .collect())
     }
 
-    fn unsupported(detail: &str) -> Failure {
+    fn unsupported(why: &'static str) -> Failure {
         Failure::Unsupported {
             service: SERVICE.to_owned(),
-            detail: detail.to_owned(),
+            detail: own(why),
+            behind: None,
         }
+    }
+}
+
+fn presenting(account: &Account) -> [&str; 2] {
+    [&account.username, &account.password]
+}
+
+/// `account`, as Audiobookshelf takes one.
+fn spelled(account: &Account) -> serde_json::Value {
+    serde_json::json!({ "username": account.username, "password": account.password })
+}
+
+/// What the answer to a sign-in says of the account.
+fn judged(answer: &Result<Response, Failure>) -> Judged {
+    match answer {
+        Err(_) => Judged::Away,
+        Ok(response) if response.is_success() => Judged::Taken,
+        Ok(response) if response.status == SESSION_REFUSED => Judged::Refused,
+        Ok(response) if response.status == TOO_OFTEN => Judged::Shut,
+        Ok(_) => Judged::Nothing,
     }
 }
 

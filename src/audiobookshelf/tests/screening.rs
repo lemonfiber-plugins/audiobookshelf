@@ -1,7 +1,7 @@
 use lemonfiber_fixtures::http::{Answer, Fake};
 use lemonfiber_ports::http::Method;
 use lemonfiber_ports::service::{
-    Failure, Holds, HowFar, Image, Item, ItemDetail, Medium, Picture, Playback, Screening as _,
+    Failure, Holds, Image, Item, ItemDetail, Medium, Picture, Playback, Screening as _,
     PICTURE_MOST,
 };
 
@@ -374,20 +374,10 @@ async fn every_open_session_is_somebody_listening_named_by_their_account() {
 }
 
 #[tokio::test]
-async fn whatever_names_a_member_or_a_device_is_unsupported_and_asks_nothing() {
+async fn what_is_asked_for_a_member_is_unsupported() {
     let fake = Fake::silent();
     let audiobookshelf = audiobookshelf(&fake);
-    let how_far = HowFar {
-        position: 60,
-        ended: false,
-    };
-    assert!(unsupported(audiobookshelf.signed_in("m", "d").await));
     assert!(unsupported(audiobookshelf.title(Some("m"), ITEM).await));
-    assert!(unsupported(audiobookshelf.part_way("m", 10).await));
-    assert!(unsupported(
-        audiobookshelf.progressed("m", ITEM, &how_far).await
-    ));
-    assert!(unsupported(audiobookshelf.sign_out("d").await));
     assert!(unsupported(
         audiobookshelf
             .picture(Some("m"), ITEM, Picture::Poster)

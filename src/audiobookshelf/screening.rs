@@ -15,15 +15,8 @@ use lemonfiber_ports::service::{
 };
 use serde::Deserialize;
 
+use super::withholding::NO_MEMBERS;
 use super::{an_id, Audiobookshelf, ABSENT, ITEMS, LIBRARIES};
-
-const NO_MEMBERS: &str =
-    "Audiobookshelf speaks for none of the household's accounts, so nothing is asked for one";
-
-const NO_DEVICES: &str = "Audiobookshelf opens and ends no device's session for lemonfiber";
-
-const NO_REPORTING: &str =
-    "Audiobookshelf's listening sessions and the plays it keeps are not read by this adapter";
 
 const BOOK: &str = "book";
 
@@ -199,7 +192,7 @@ impl Audiobookshelf {
         if !fetched.is_success() {
             return Err(self
                 .endpoint
-                .refused("Audiobookshelf would not answer the cover"));
+                .refused_itself("Audiobookshelf would not answer the cover"));
         }
         let served = fetched.header("content-type").map(str::to_owned);
         Ok(fetched
@@ -280,7 +273,7 @@ fn playback(session: Session, named: &HashMap<String, String>) -> Playback {
 #[async_trait]
 impl Screening for Audiobookshelf {
     async fn signed_in(&self, _member: &str, _device: &str) -> Result<Option<String>, Failure> {
-        Err(Self::unsupported(NO_MEMBERS))
+        Err(Failure::withheld())
     }
 
     async fn title(&self, member: Option<&str>, id: &str) -> Result<Option<ItemDetail>, Failure> {
@@ -291,19 +284,19 @@ impl Screening for Audiobookshelf {
     }
 
     async fn part_way(&self, _member: &str, _most: u32) -> Result<Vec<ItemProgress>, Failure> {
-        Err(Self::unsupported(NO_MEMBERS))
+        Err(Failure::withheld())
     }
 
     async fn progressed(&self, _member: &str, _id: &str, _how_far: &HowFar) -> Result<(), Failure> {
-        Err(Self::unsupported(NO_MEMBERS))
+        Err(Failure::withheld())
     }
 
     async fn sign_out(&self, _device: &str) -> Result<(), Failure> {
-        Err(Self::unsupported(NO_DEVICES))
+        Err(Failure::withheld())
     }
 
     async fn approve_code(&self, _member: &str, _code: &str) -> Result<bool, Failure> {
-        Err(Self::unsupported(NO_DEVICES))
+        Err(Failure::withheld())
     }
 
     async fn picture(
@@ -339,10 +332,10 @@ impl Screening for Audiobookshelf {
 #[async_trait]
 impl Reporting for Audiobookshelf {
     async fn sessions(&self) -> Result<Vec<Streaming>, Failure> {
-        Err(Self::unsupported(NO_REPORTING))
+        Err(Failure::withheld())
     }
 
     async fn played(&self, _since: Instant, _most: u32) -> Result<Option<Vec<Played>>, Failure> {
-        Err(Self::unsupported(NO_REPORTING))
+        Err(Failure::withheld())
     }
 }

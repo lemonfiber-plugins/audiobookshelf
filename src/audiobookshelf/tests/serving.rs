@@ -1,14 +1,9 @@
 use lemonfiber_fixtures::http::{Answer, Fake};
 use lemonfiber_ports::http::Method;
 use lemonfiber_ports::media::TitleKind;
-use lemonfiber_ports::service::{
-    Allowing as _, Declaring as _, Encrypting as _, Fronted as _, Library as _, Recounting as _,
-    Tuning as _, Upkeep as _,
-};
+use lemonfiber_ports::service::{Allowing as _, Fronted as _, Library as _, Upkeep as _};
 
-use super::{
-    asked, audiobookshelf, body_of, refused_saying, signed_in_and, unsupported, LIBRARIES,
-};
+use super::{asked, audiobookshelf, body_of, refused_saying, signed_in_and, LIBRARIES};
 
 const ITEM: &str = "c747698d-e2f9-41b8-8770-35e2e2c5fd1a";
 
@@ -125,37 +120,6 @@ async fn an_empty_origin_or_a_wildcard_is_refused_before_anything_is_written() {
         ));
         assert!(fake.requests().is_empty());
     }
-}
-
-#[tokio::test]
-async fn what_it_has_no_equivalent_for_is_unsupported_and_asks_nothing() {
-    let fake = Fake::silent();
-    let audiobookshelf = audiobookshelf(&fake);
-    assert!(unsupported(audiobookshelf.series_held(10).await));
-    assert!(unsupported(audiobookshelf.known_proxies().await));
-    assert!(unsupported(audiobookshelf.trust_only("10.0.0.1").await));
-    assert!(unsupported(audiobookshelf.restart().await));
-    assert!(unsupported(audiobookshelf.declared().await));
-    assert!(unsupported(
-        audiobookshelf
-            .serve_tls("/config/internal.p12", "pin")
-            .await
-    ));
-    assert!(unsupported(
-        audiobookshelf
-            .events(
-                Some("https://lemonfiber/events"),
-                Some("p"),
-                Some("k"),
-                Some(60)
-            )
-            .await
-    ));
-    assert!(unsupported(audiobookshelf.channels("m").await));
-    assert!(unsupported(audiobookshelf.guide("m", 12).await));
-    assert!(unsupported(audiobookshelf.tune("m", "c").await));
-    assert!(unsupported(audiobookshelf.untune("c").await));
-    assert!(fake.requests().is_empty());
 }
 
 #[tokio::test]

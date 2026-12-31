@@ -2,11 +2,13 @@
 //! made by Audiobookshelf's first-run setup while nobody has made one.
 
 use async_trait::async_trait;
+use lemonfiber_contract::capabilities::owner::claim;
+use lemonfiber_contract::Reasoned;
 use lemonfiber_ports::http::Method;
 use lemonfiber_ports::service::{Claim, Failure, Owner, Ownership, Unheld};
 use serde::Deserialize;
 
-use super::{Audiobookshelf, ME};
+use super::{presenting, spelled, Audiobookshelf, ME};
 
 const STATUS: &str = "/status";
 
@@ -17,6 +19,18 @@ const ADMINISTRATORS: [&str; 2] = ["root", "admin"];
 
 const CLAIMED_ITSELF: &str =
     "Audiobookshelf is claimed with the root account lemonfiber minted for this plugin, which no outside service holds";
+
+/// Each operation of `owner.claim` this adapter refuses whatever is asked.
+pub(crate) const WITHHELD: &[Reasoned] = &[
+    Reasoned {
+        operation: claim::claimed_by::OPERATION,
+        why: CLAIMED_ITSELF,
+    },
+    Reasoned {
+        operation: claim::opt_out::OPERATION,
+        why: CLAIMED_ITSELF,
+    },
+];
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -47,16 +61,20 @@ impl Audiobookshelf {
 
 #[async_trait]
 impl Ownership for Audiobookshelf {
+    /// Asked on a new session each time: one opened before the root's password was changed outlives
+    /// that change, and says nothing of the password held now.
     async fn owner(&self) -> Result<Owner, Failure> {
         if !self.initialised().await? {
             return Ok(Owner::Open);
         }
+        self.session.end().await;
         let account = self
             .read::<Account>(ME, "the account Audiobookshelf signed in could not be read")
             .await;
         match account {
             Ok(account) if ADMINISTRATORS.contains(&account.kind.as_str()) => Ok(Owner::Ours),
-            Ok(_) | Err(Failure::Unauthorised { .. }) => Ok(Owner::Theirs),
+            Ok(_) => Ok(Owner::Theirs),
+            Err(failure) if failure.is_unauthorised() => Ok(Owner::Theirs),
             Err(failure) => Err(failure),
         }
     }
@@ -66,25 +84,27 @@ impl Ownership for Audiobookshelf {
         if held != Owner::Open {
             return Ok(Claim::Held(held));
         }
-        let root = serde_json::json!({ "newRoot": self.root()? }).to_string();
+        let account = self.root()?;
+        let root = serde_json::json!({ "newRoot": spelled(&account) }).to_string();
         let response = self
             .endpoint
-            .send(&self.request(Method::Post, INIT, Some(root), None))
+            .hand(&self.request(Method::Post, INIT, Some(root), None))
             .await?;
         if response.is_success() {
+            self.signing.given(&presenting(&account));
             return Ok(Claim::Held(Owner::Ours));
         }
         match self.owner().await? {
-            Owner::Open => Err(self.unsaid(&response)),
+            Owner::Open => Err(self.endpoint.refusal(&response)),
             held => Ok(Claim::Held(held)),
         }
     }
 
     async fn claimed_by(&self) -> Result<Option<String>, Failure> {
-        Err(Self::unsupported(CLAIMED_ITSELF))
+        Err(Failure::withheld())
     }
 
     async fn opt_out(&self) -> Result<Vec<Unheld>, Failure> {
-        Err(Self::unsupported(CLAIMED_ITSELF))
+        Err(Failure::withheld())
     }
 }

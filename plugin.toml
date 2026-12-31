@@ -44,11 +44,36 @@ reaches     = ""
 asks_for    = "Nothing beyond this machine. It answers lemonfiber's owner.claim and media.serve contracts by calling Audiobookshelf, beside it, as the root account lemonfiber minted for it."
 config_path = "/config"
 listens     = 8080
-speaks      = ["owner.claim@1", "media.serve@1.4"]
+speaks      = ["owner.claim@1.2", "media.serve@1.10"]
 fronts      = "audiobookshelf"
 provides    = ["media.serve"]
 media_types = ["audiobooks", "podcasts"]
 upstream    = { username = { secret = "root-username" }, password = { secret = "root-password" } }
+
+[service.offers."owner.claim@1"]
+operations = [
+  "claim",
+  "owner",
+]
+
+[service.offers."media.serve@1"]
+operations = [
+  "allow_only",
+  "allow_origins",
+  "allowed_origins",
+  "answers_to",
+  "dated",
+  "furnish",
+  "has_item",
+  "holdings",
+  "mint",
+  "picture",
+  "playing",
+  "refresh",
+  "rescan",
+  "revoke",
+  "title",
+]
 
 [[secret]]
 id     = "root-username"

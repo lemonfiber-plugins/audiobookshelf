@@ -13,11 +13,9 @@ use serde::Deserialize;
 
 use super::{an_id, Audiobookshelf, ME};
 
+const NOT_LISTED: &str = "a key was minted and the key list does not show it as the one new key";
+
 const KEYS: &str = "/api/api-keys";
-
-const SHOWN_ONCE: &str = "Audiobookshelf shows a key only once, when it is minted";
-
-const NO_OUTSIDE: &str = "Audiobookshelf holds its own accounts, and no outside service holds them";
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -79,7 +77,9 @@ impl Audiobookshelf {
         if spelled_as_a_key(key) {
             Ok(())
         } else {
-            Err(self.endpoint.refused("that is not spelled as a key is"))
+            Err(self
+                .endpoint
+                .refused_itself("that is not spelled as a key is"))
         }
     }
 }
@@ -95,7 +95,7 @@ fn claimed(key: &str) -> Option<Claims> {
 #[async_trait]
 impl AppKeys for Audiobookshelf {
     async fn filed_as(&self, _app: &str) -> Result<Vec<String>, Failure> {
-        Err(Self::unsupported(SHOWN_ONCE))
+        Err(Failure::withheld())
     }
 
     async fn dated(&self, app: &str) -> Result<Vec<Dated>, Failure> {
@@ -143,9 +143,7 @@ impl AppKeys for Audiobookshelf {
             .filter(|id| !before.contains(id))
             .collect();
         if new != [minted.api_key.id.as_str()] || minted.api_key.api_key.is_empty() {
-            return Err(self.endpoint.refused(&format!(
-                "a key was minted as {app} and the key list does not show it as the one new key"
-            )));
+            return Err(self.endpoint.refused_itself(NOT_LISTED));
         }
         Ok(minted.api_key.api_key)
     }
@@ -165,7 +163,7 @@ impl AppKeys for Audiobookshelf {
             .filter(|claims| an_id(&claims.key_id))
             .ok_or_else(|| {
                 self.endpoint
-                    .refused("that is not a key Audiobookshelf minted")
+                    .refused_itself("that is not a key Audiobookshelf minted")
             })?;
         let held = self
             .listed(&claims.name)
@@ -175,21 +173,21 @@ impl AppKeys for Audiobookshelf {
         if !held {
             return Err(self
                 .endpoint
-                .refused("Audiobookshelf holds no key that one names"));
+                .refused_itself("Audiobookshelf holds no key that one names"));
         }
         self.done(Method::Delete, &format!("{KEYS}/{}", claims.key_id), None)
             .await
     }
 
     async fn astray(&self, _app: &str) -> Result<Vec<Astray>, Failure> {
-        Err(Self::unsupported(SHOWN_ONCE))
+        Err(Failure::withheld())
     }
 
     async fn account(&self, _app: &str) -> Result<OutsideAccount, Failure> {
-        Err(Self::unsupported(NO_OUTSIDE))
+        Err(Failure::withheld())
     }
 
     async fn listed_as(&self) -> Result<OutsideServer, Failure> {
-        Err(Self::unsupported(NO_OUTSIDE))
+        Err(Failure::withheld())
     }
 }
